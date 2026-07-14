@@ -1,0 +1,308 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Fokus-Timer</title>
+<style>
+  :root {
+    --bg: #1a1b26;
+    --card: #22243a;
+    --text: #e8e9f3;
+    --muted: #8a8dae;
+    --focus: #7c9eff;
+    --short: #6fd6a0;
+    --long: #f2a765;
+    --danger: #ff6b6b;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    min-height: 100vh;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: var(--bg);
+    color: var(--text);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    transition: background 0.4s ease;
+  }
+  body.mode-short { --accent: var(--short); }
+  body.mode-long { --accent: var(--long); }
+  body.mode-focus { --accent: var(--focus); }
+
+  .card {
+    background: var(--card);
+    border-radius: 24px;
+    padding: 40px 48px 32px;
+    width: 360px;
+    text-align: center;
+    box-shadow: 0 20px 60px rgba(0,0,0,0.4);
+  }
+
+  .modes {
+    display: flex;
+    gap: 8px;
+    background: rgba(255,255,255,0.05);
+    border-radius: 12px;
+    padding: 4px;
+    margin-bottom: 28px;
+  }
+  .modes button {
+    flex: 1;
+    padding: 8px 4px;
+    border: none;
+    border-radius: 9px;
+    background: transparent;
+    color: var(--muted);
+    font-size: 13px;
+    cursor: pointer;
+    transition: all 0.2s;
+  }
+  .modes button.active {
+    background: var(--accent, var(--focus));
+    color: #12131f;
+    font-weight: 600;
+  }
+
+  .ring-wrap {
+    position: relative;
+    width: 220px;
+    height: 220px;
+    margin: 0 auto 24px;
+  }
+  svg { transform: rotate(-90deg); }
+  circle.bg { stroke: rgba(255,255,255,0.08); }
+  circle.progress {
+    stroke: var(--accent, var(--focus));
+    stroke-linecap: round;
+    transition: stroke-dashoffset 1s linear, stroke 0.4s ease;
+  }
+  .time {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 48px;
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .controls {
+    display: flex;
+    gap: 12px;
+    justify-content: center;
+    margin-bottom: 20px;
+  }
+  .controls button {
+    padding: 12px 28px;
+    border: none;
+    border-radius: 12px;
+    font-size: 15px;
+    font-weight: 600;
+    cursor: pointer;
+    transition: transform 0.1s, opacity 0.2s;
+  }
+  .controls button:active { transform: scale(0.96); }
+  #startPause {
+    background: var(--accent, var(--focus));
+    color: #12131f;
+    min-width: 120px;
+  }
+  #reset {
+    background: rgba(255,255,255,0.08);
+    color: var(--text);
+  }
+
+  .sessions {
+    color: var(--muted);
+    font-size: 13px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+  }
+  .dot {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: rgba(255,255,255,0.15);
+  }
+  .dot.filled { background: var(--accent, var(--focus)); }
+
+  .footer-hint {
+    margin-top: 18px;
+    font-size: 11px;
+    color: var(--muted);
+    opacity: 0.7;
+  }
+</style>
+</head>
+<body class="mode-focus">
+  <div class="card">
+    <div class="modes">
+      <button data-mode="focus" data-minutes="25" class="active">Fokus</button>
+      <button data-mode="short" data-minutes="5">Kurze Pause</button>
+      <button data-mode="long" data-minutes="15">Lange Pause</button>
+    </div>
+
+    <div class="ring-wrap">
+      <svg width="220" height="220">
+        <circle class="bg" cx="110" cy="110" r="100" stroke-width="10" fill="none"/>
+        <circle class="progress" id="ring" cx="110" cy="110" r="100" stroke-width="10" fill="none"/>
+      </svg>
+      <div class="time" id="time">25:00</div>
+    </div>
+
+    <div class="controls">
+      <button id="startPause">Start</button>
+      <button id="reset">Reset</button>
+    </div>
+
+    <div class="sessions" id="sessions"></div>
+    <div class="footer-hint">Ton spielt automatisch, wenn eine Runde endet</div>
+  </div>
+
+<script>
+  const RADIUS = 100;
+  const CIRC = 2 * Math.PI * RADIUS;
+  const ring = document.getElementById('ring');
+  const timeEl = document.getElementById('time');
+  const startPauseBtn = document.getElementById('startPause');
+  const resetBtn = document.getElementById('reset');
+  const modeButtons = document.querySelectorAll('.modes button');
+  const sessionsEl = document.getElementById('sessions');
+  const body = document.body;
+
+  ring.style.strokeDasharray = CIRC;
+  ring.style.strokeDashoffset = 0;
+
+  let mode = 'focus';
+  let totalSeconds = 25 * 60;
+  let remaining = totalSeconds;
+  let running = false;
+  let intervalId = null;
+  let completedFocusSessions = 0;
+
+  const modeDurations = { focus: 25, short: 5, long: 15 };
+
+  function formatTime(s) {
+    const m = Math.floor(s / 60).toString().padStart(2, '0');
+    const sec = (s % 60).toString().padStart(2, '0');
+    return `${m}:${sec}`;
+  }
+
+  function updateDisplay() {
+    timeEl.textContent = formatTime(remaining);
+    const fraction = remaining / totalSeconds;
+    ring.style.strokeDashoffset = CIRC * (1 - fraction);
+    document.title = running ? `${formatTime(remaining)} – Fokus-Timer` : 'Fokus-Timer';
+  }
+
+  function renderSessions() {
+    sessionsEl.innerHTML = '';
+    const total = 4;
+    for (let i = 0; i < total; i++) {
+      const dot = document.createElement('div');
+      dot.className = 'dot' + (i < (completedFocusSessions % total) ? ' filled' : '');
+      sessionsEl.appendChild(dot);
+    }
+    const label = document.createElement('span');
+    label.style.marginLeft = '6px';
+    label.textContent = `${completedFocusSessions} Runden`;
+    sessionsEl.appendChild(label);
+  }
+
+  function setMode(newMode, resetTimer = true) {
+    mode = newMode;
+    body.className = `mode-${mode}`;
+    modeButtons.forEach(b => b.classList.toggle('active', b.dataset.mode === mode));
+    if (resetTimer) {
+      totalSeconds = modeDurations[mode] * 60;
+      remaining = totalSeconds;
+      running = false;
+      clearInterval(intervalId);
+      startPauseBtn.textContent = 'Start';
+    }
+    updateDisplay();
+  }
+
+  function playBeep() {
+    try {
+      const ctx = new (window.AudioContext || window.webkitAudioContext)();
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.frequency.value = 880;
+      gain.gain.setValueAtTime(0.0001, ctx.currentTime);
+      gain.gain.exponentialRampToValueAtTime(0.3, ctx.currentTime + 0.02);
+      gain.gain.exponentialRampToValueAtTime(0.0001, ctx.currentTime + 0.6);
+      osc.start();
+      osc.stop(ctx.currentTime + 0.6);
+      setTimeout(() => {
+        const osc2 = ctx.createOscillator();
+        const gain2 = ctx.createGain();
+        osc2.connect(gain2);
+        gain2.connect(ctx.destination);
+        osc2.frequency.value = 1100;
+        gain2.gain.setValueAtTime(0.0001, ctx.currentTime);
+        gain2.gain.exponentialRampToValueAtTime(0.3, ctx.currentTime + 0.02);
+        gain2.gain.exponentialRampToValueAtTime(0.0001, ctx.currentTime + 0.6);
+        osc2.start();
+        osc2.stop(ctx.currentTime + 0.6);
+      }, 250);
+    } catch (e) { /* audio not available */ }
+  }
+
+  function tick() {
+    remaining--;
+    if (remaining <= 0) {
+      clearInterval(intervalId);
+      running = false;
+      playBeep();
+      if (mode === 'focus') completedFocusSessions++;
+      renderSessions();
+
+      let nextMode = 'focus';
+      if (mode === 'focus') {
+        nextMode = (completedFocusSessions % 4 === 0) ? 'long' : 'short';
+      }
+      setMode(nextMode);
+      startPauseBtn.textContent = 'Start';
+      return;
+    }
+    updateDisplay();
+  }
+
+  function toggleStartPause() {
+    running = !running;
+    if (running) {
+      startPauseBtn.textContent = 'Pause';
+      intervalId = setInterval(tick, 1000);
+    } else {
+      startPauseBtn.textContent = 'Start';
+      clearInterval(intervalId);
+    }
+  }
+
+  startPauseBtn.addEventListener('click', toggleStartPause);
+
+  resetBtn.addEventListener('click', () => {
+    running = false;
+    clearInterval(intervalId);
+    remaining = totalSeconds;
+    startPauseBtn.textContent = 'Start';
+    updateDisplay();
+  });
+
+  modeButtons.forEach(btn => {
+    btn.addEventListener('click', () => setMode(btn.dataset.mode));
+  });
+
+  renderSessions();
+  updateDisplay();
+</script>
+</body>
+</html>
